@@ -611,6 +611,46 @@
         .glass-chip:hover, .glass-overlay:hover, .tb-btn:hover,
         .glass-chip:active, .glass-overlay:active, .tb-btn:active { transform: none; }
       }
+      /* ── WebGL lens overlay (assets/liquid-glass.js, ported engine) ──
+         Native slider/tab rendering hides only while the engine runs;
+         without WebGL2 the CSS glass above remains the fallback. */
+      .lg-slider-wrap { position: relative; display: block; }
+      .lg-glass-canvas {
+        position: absolute; pointer-events: none; z-index: 6;
+      }
+      .lg-tabs-canvas { z-index: 3; }
+      input.glass-range.lg-on::-webkit-slider-runnable-track,
+      #zoom-range.lg-on::-webkit-slider-runnable-track {
+        background: transparent; border-color: transparent; box-shadow: none;
+        -webkit-backdrop-filter: none; backdrop-filter: none;
+      }
+      input.glass-range.lg-on::-webkit-slider-thumb,
+      #zoom-range.lg-on::-webkit-slider-thumb {
+        background: transparent; border-color: transparent; box-shadow: none;
+        -webkit-backdrop-filter: none; backdrop-filter: none;
+      }
+      input.glass-range.lg-on::-moz-range-track,
+      input.glass-range.lg-on::-moz-range-progress {
+        background: transparent; border-color: transparent; box-shadow: none;
+      }
+      input.glass-range.lg-on::-moz-range-thumb {
+        background: transparent; border-color: transparent; box-shadow: none;
+      }
+      nav#panel-tabs.lg-tabs-on, nav#bottombar.lg-tabs-on { position: relative; }
+      nav#panel-tabs.lg-tabs-on button, nav#bottombar.lg-tabs-on button {
+        color: transparent !important; background: transparent !important;
+        border-color: transparent !important; box-shadow: none !important;
+        -webkit-backdrop-filter: none; backdrop-filter: none;
+      }
+      /* swell is spring-driven in JS while the engine runs */
+      body.lg-engine-on .glass-chip, body.lg-engine-on .glass-overlay,
+      body.lg-engine-on .tb-btn {
+        transition: background-color 0.25s ease, box-shadow 0.3s ease;
+      }
+      body.lg-engine-on .glass-chip:hover, body.lg-engine-on .glass-overlay:hover,
+      body.lg-engine-on .tb-btn:hover,
+      body.lg-engine-on .glass-chip:active, body.lg-engine-on .glass-overlay:active,
+      body.lg-engine-on .tb-btn:active { transform: none; }
       [hidden] { display: none !important; }
     </style>
   </head>
