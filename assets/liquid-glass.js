@@ -1,17 +1,43 @@
 /*
  * Liquid Glass engine (React + WebGL2) — 現像室 Pages版
  *
- * One WebGL2 context draws every glass surface on the page, following the
- * Liquid Glass UI design (https://liquidglass.onemorethink.dev/docs):
- * real refraction of the backdrop photo, dynamic specular rim highlights,
- * chromatic edge fringing, and spring-driven swell under the pointer.
- * The glass is a canvas layered over the existing DOM, so the current
- * layout, markup and styling keep working unchanged. The render loop
- * runs only while a spring moves and stops completely at rest.
- * Without WebGL2 (or React), every surface keeps its plain CSS look.
+ * Following the Liquid Glass UI reference (https://liquidglass.onemorethink.dev/docs):
+ * translucent glass surfaces with real refraction of the backdrop photo,
+ * bright specular rims, chromatic fringing, spring-driven swell on buttons,
+ * a moving lens on the selected tab, and — the centerpiece — slider thumbs
+ * that open into a wide clear lens while held, magnifying and bending the
+ * track beneath, stretching with speed and springing back on release.
+ * Layout/markup/functionality of the app are untouched; this file only
+ * adds the glass material on top. Render loop stops completely at rest.
+ * Without WebGL2/React, the CSS glass look remains as fallback.
  */
 (function () {
   "use strict";
+
+  /* ── slider fill (--fill %) so the translucent track can show progress ── */
+  function syncFill(input) {
+    var min = parseFloat(input.min || 0), max = parseFloat(input.max || 100);
+    var v = parseFloat(input.value);
+    if (!isFinite(v) || max <= min) return;
+    input.style.setProperty("--fill", ((v - min) / (max - min) * 100).toFixed(2) + "%");
+  }
+  function enhanceSliders(root) {
+    var list = (root || document).querySelectorAll("input.glass-range, #zoom-range");
+    list.forEach(function (input) {
+      if (!input._lgFill) {
+        input._lgFill = true;
+        input.addEventListener("input", function () { syncFill(input); });
+        input.addEventListener("change", function () { syncFill(input); });
+      }
+      syncFill(input);
+    });
+  }
+  enhanceSliders(document);
+  new MutationObserver(function () { enhanceSliders(document); })
+    .observe(document.body, { childList: true, subtree: true });
+  // values also change programmatically (preset apply / reset / sync)
+  setInterval(function () { enhanceSliders(document); }, 600);
+
   if (!window.React || !window.ReactDOM) return;
   var React = window.React;
   var useEffect = React.useEffect;
@@ -19,7 +45,7 @@
 
   var SURFACE_SELECTOR =
     ".glass, .glass-bar, .glass-chip, .glass-card, .glass-overlay, .glass-input, .tb-btn.primary, .dialog";
-  var MAX_SURFACES = 72;
+  var MAX_SURFACES = 80;
 
   var VERT = [
     "#version 300 es",
@@ -27,9 +53,7 @@
     "void main(){ gl_Position = vec4(aPos, 0.0, 1.0); }"
   ].join("\n");
 
-  // Signed-distance rounded-rect glass: refraction bends the backdrop
-  // texture near the rim, a specular band tracks the pointer, and the
-  // edge splits into a faint chromatic fringe — the Liquid Glass look.
+  // kind: 0 = glass surface, 1 = slider lens, 2 = selected-tab lens
   var FRAG = [
     "#version 300 es",
     "precision highp float;",
@@ -41,6 +65,7 @@
     "uniform int uCount;",
     "uniform vec4 uRects[" + MAX_SURFACES + "];",   // x, y, w, h (device px, y down)
     "uniform vec4 uParams[" + MAX_SURFACES + "];",  // radius, swell, press, strength
+    "uniform float uKinds[" + MAX_SURFACES + "];",
     "out vec4 fragColor;",
     "float sdRoundRect(vec2 p, vec2 halfSize, float r){",
     "  vec2 q = abs(p) - halfSize + r;",
@@ -54,48 +79,60 @@
     "    if (i >= uCount) break;",
     "    vec4 rect = uRects[i];",
     "    vec4 par = uParams[i];",
+    "    float kind = uKinds[i];",
     "    float swell = par.y;",
     "    vec2 center = rect.xy + rect.zw * 0.5;",
-    "    vec2 halfSize = rect.zw * 0.5 * (1.0 + swell * 0.045);",
+    "    vec2 halfSize = rect.zw * 0.5 * (1.0 + swell * 0.05);",
     "    float radius = min(par.x * (1.0 + swell * 0.3), min(halfSize.x, halfSize.y));",
     "    vec2 p = px - center;",
-    "    if (abs(p.x) > halfSize.x + 26.0 || abs(p.y) > halfSize.y + 26.0) continue;",
+    "    if (abs(p.x) > halfSize.x + 30.0 || abs(p.y) > halfSize.y + 30.0) continue;",
     "    float d = sdRoundRect(p, halfSize, radius);",
-    "    float inside = smoothstep(1.2, -1.2, d);",
-    "    if (inside <= 0.001 && d > 18.0) continue;",
-    "    // surface normal from the SDF gradient (lens profile)",
+    "    float inside = smoothstep(1.4, -1.4, d);",
+    "    if (inside <= 0.001 && d > 20.0) continue;",
     "    float e = 1.5;",
     "    vec2 grad = vec2(",
     "      sdRoundRect(p + vec2(e,0.0), halfSize, radius) - sdRoundRect(p - vec2(e,0.0), halfSize, radius),",
     "      sdRoundRect(p + vec2(0.0,e), halfSize, radius) - sdRoundRect(p - vec2(0.0,e), halfSize, radius));",
     "    vec2 nrm = normalize(grad + 1e-5);",
-    "    float rim = smoothstep(-16.0, 0.0, d) * inside;",           // 0 centre -> 1 edge
-    "    float lens = pow(rim, 1.6);",
-    "    // refraction: bend the backdrop sample along the normal",
+    // rim profile: glass is thick at the edge, clear in the middle
+    "    float rimBand = kind > 0.5 ? 0.55 : 0.34;",
+    "    float rim = smoothstep(-min(halfSize.y, 46.0) * rimBand * 2.2, 0.0, d) * inside;",
+    "    float lens = pow(rim, 1.35);",
+    "    float edgeLine = smoothstep(2.6, 0.4, abs(d + 0.8)) * inside;",
+    // refraction + magnification (lens kinds zoom into the backdrop)
     "    vec2 uv = px / uRes;",
-    "    vec2 bend = nrm * lens * (10.0 + swell * 26.0 + par.z * 14.0) / uRes;",
+    "    float bendAmt = (16.0 + swell * 30.0 + par.z * 18.0) * (kind > 0.5 ? 1.9 : 1.0);",
+    "    vec2 bend = nrm * lens * bendAmt / uRes;",
+    "    if (kind > 0.5) {",
+    "      float zoom = kind > 1.5 ? 0.10 : 0.30;",
+    "      vec2 cuv = center / uRes;",
+    "      uv = cuv + (uv - cuv) * (1.0 - zoom * inside * (1.0 - lens * 0.6));",
+    "    }",
     "    vec3 refr = vec3(0.0);",
     "    if (uHasBackdrop > 0.5) {",
-    "      refr.r = texture(uBackdrop, uv - bend * 1.06).r;",
+    "      refr.r = texture(uBackdrop, uv - bend * 1.10).r;",
     "      refr.g = texture(uBackdrop, uv - bend).g;",
-    "      refr.b = texture(uBackdrop, uv - bend * 0.94).b;",
+    "      refr.b = texture(uBackdrop, uv - bend * 0.90).b;",
     "    }",
-    "    // specular: fixed key light + pointer-tracking highlight",
-    "    vec2 lightDir = normalize(vec2(-0.45, -0.89));",
-    "    float key = pow(max(dot(nrm, lightDir), 0.0), 3.0) * rim;",
+    // fixed key light (top-left) — the rim light, not a mouse follower
+    "    vec2 lightDir = normalize(vec2(-0.42, -0.91));",
+    "    float key = pow(max(dot(nrm, lightDir), 0.0), 2.2) * rim;",
+    "    float fill = pow(max(dot(nrm, normalize(vec2(0.55, 0.84))), 0.0), 3.0) * rim * 0.35;",
     "    vec2 toPointer = uPointer - px;",
     "    float pDist = length(toPointer);",
-    "    float pGlow = exp(-pDist * pDist / (2.0 * 150.0 * 150.0));",
-    "    float spec = pow(max(dot(nrm, normalize(toPointer + 1e-4)), 0.0), 5.0) * rim * pGlow;",
-    "    float topSheen = smoothstep(0.55, 1.0, -p.y / max(halfSize.y, 1.0)) * 0.10 * inside;",
+    "    float pGlow = exp(-pDist * pDist / (2.0 * 130.0 * 130.0));",
+    "    float spec = pow(max(dot(nrm, normalize(toPointer + 1e-4)), 0.0), 6.0) * rim * pGlow * 0.35;",
+    "    float topSheen = smoothstep(0.35, 1.0, -p.y / max(halfSize.y, 1.0)) * 0.16 * inside;",
+    "    float bottomGlow = smoothstep(0.45, 1.0, p.y / max(halfSize.y, 1.0)) * 0.07 * inside;",
     "    float strength = par.w;",
-    "    vec3 glassCol = refr * (0.55 + 0.45 * lens);",
-    "    glassCol += (key * 0.55 + spec * (0.7 + swell * 0.8)) * vec3(1.0);",
-    "    glassCol += topSheen * vec3(1.0);",
-    "    glassCol += lens * mix(vec3(0.10,0.16,0.20), vec3(0.35,0.45,0.52), uDark) * 0.35;",
-    "    float a = inside * strength * (0.10 + lens * 0.42 + key * 0.35 + spec * 0.5 + swell * 0.10);",
-    "    // soft contact shadow just outside the rim",
-    "    float shadow = smoothstep(16.0, 0.0, d) * (1.0 - inside) * 0.10 * strength;",
+    "    vec3 tint = mix(vec3(0.92, 0.97, 1.0), vec3(0.55, 0.68, 0.78), uDark);",
+    "    vec3 glassCol = refr * (0.72 + 0.5 * lens) + tint * (0.10 + topSheen);",
+    "    glassCol += (key * 0.85 + fill + spec * (0.5 + swell * 0.6)) * vec3(1.0);",
+    "    glassCol += edgeLine * (0.55 + key * 0.8) * vec3(1.0);",
+    "    glassCol += bottomGlow * vec3(0.85, 0.95, 1.0);",
+    "    float a = inside * strength * (0.13 + lens * 0.5 + key * 0.4 + edgeLine * 0.55 + spec * 0.3 + swell * 0.12);",
+    "    if (kind > 0.5) a = inside * strength * (0.34 + lens * 0.5 + edgeLine * 0.6 + key * 0.4);",
+    "    float shadow = smoothstep(18.0, 0.0, d) * (1.0 - inside) * (kind > 0.5 ? 0.22 : 0.12) * strength;",
     "    col = mix(col, glassCol, clamp(a, 0.0, 1.0));",
     "    alpha = max(alpha, clamp(a, 0.0, 1.0));",
     "    col = mix(col, vec3(0.02, 0.05, 0.07), shadow);",
@@ -122,7 +159,7 @@
     useEffect(function () {
       var canvas = canvasRef.current;
       var gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: false, antialias: false });
-      if (!gl) return; // CSS glass remains as the fallback look
+      if (!gl) return;
 
       var vs = compile(gl, gl.VERTEX_SHADER, VERT);
       var fs = compile(gl, gl.FRAGMENT_SHADER, FRAG);
@@ -148,9 +185,8 @@
       });
       U.uRects = gl.getUniformLocation(prog, "uRects[0]");
       U.uParams = gl.getUniformLocation(prog, "uParams[0]");
+      U.uKinds = gl.getUniformLocation(prog, "uKinds[0]");
 
-      // Backdrop texture: the current photo (same source as #ambient),
-      // so the glass genuinely refracts the picture behind it.
       var tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -185,31 +221,46 @@
       var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       var pointer = { x: -9999, y: -9999 };
       var pressedEl = null;
-      var springs = new WeakMap(); // el -> {swell, vel, press, pressVel}
+      var springs = new WeakMap();
       var raf = null;
       var lastT = 0;
+
+      /* slider lens state */
+      var lens = { input: null, open: 0, openVel: 0, cx: 0, cy: 0, vx: 0, stretch: 0, stretchVel: 0, lastCx: 0 };
+      /* selected-tab lens: springs from previous tab rect to the new one */
+      var tabLens = { x: null, y: 0, w: 0, h: 0, vx: 0, vy: 0, vw: 0, vh: 0, el: null };
 
       function springFor(el) {
         var s = springs.get(el);
         if (!s) { s = { swell: 0, vel: 0, press: 0, pressVel: 0 }; springs.set(el, s); }
         return s;
       }
-      // Spring constants in the spirit of the reference library:
-      // stiff enough to feel liquid, damped enough to settle cleanly.
       function stepSpring(s, target, dt, stiff, damp) {
         var f = (target - s.x) * stiff - s.v * damp;
         s.v += f * dt;
         s.x += s.v * dt;
         return Math.abs(target - s.x) > 0.001 || Math.abs(s.v) > 0.001;
       }
+      function thumbCenter(input) {
+        var r = input.getBoundingClientRect();
+        var min = parseFloat(input.min || 0), max = parseFloat(input.max || 100);
+        var v = parseFloat(input.value);
+        var t = max > min ? (v - min) / (max - min) : 0;
+        var thumbW = 30;
+        return {
+          x: r.left + thumbW / 2 + t * (r.width - thumbW),
+          y: r.top + r.height / 2,
+          track: r
+        };
+      }
 
       function collect() {
         var els = document.querySelectorAll(SURFACE_SELECTOR);
         var out = [];
         var vh = window.innerHeight, vw = window.innerWidth;
-        for (var i = 0; i < els.length && out.length < MAX_SURFACES; i++) {
+        for (var i = 0; i < els.length && out.length < MAX_SURFACES - 2; i++) {
           var el = els[i];
-          if (el.hidden || el.offsetParent === null && getComputedStyle(el).position !== "fixed") continue;
+          if (el.hidden || (el.offsetParent === null && getComputedStyle(el).position !== "fixed")) continue;
           var r = el.getBoundingClientRect();
           if (r.width < 8 || r.height < 8) continue;
           if (r.bottom < -30 || r.top > vh + 30 || r.right < -30 || r.left > vw + 30) continue;
@@ -233,9 +284,11 @@
         var surfaces = collect();
         var rects = new Float32Array(MAX_SURFACES * 4);
         var params = new Float32Array(MAX_SURFACES * 4);
+        var kinds = new Float32Array(MAX_SURFACES);
         var moving = false;
+        var idx = 0;
 
-        surfaces.forEach(function (s, i) {
+        surfaces.forEach(function (s) {
           var r = s.r;
           var sp = springFor(s.el);
           var interactive = /BUTTON|SELECT|INPUT|A/.test(s.el.tagName) ||
@@ -244,28 +297,79 @@
           var dist = Math.hypot(pointer.x - cx, pointer.y - cy);
           var near = interactive && pointer.x > r.left - 26 && pointer.x < r.right + 26 &&
             pointer.y > r.top - 26 && pointer.y < r.bottom + 26;
-          var swellTarget = reduced ? 0 : (near ? Math.max(0.35, 1 - dist / 320) : 0);
+          var swellTarget = reduced ? 0 : (near ? Math.max(0.4, 1 - dist / 320) : 0);
           var pressTarget = pressedEl === s.el && !reduced ? 1 : 0;
           var a = { x: sp.swell, v: sp.vel };
           var b = { x: sp.press, v: sp.pressVel };
-          if (stepSpring(a, swellTarget, dt, 170, 17)) moving = true;
-          if (stepSpring(b, pressTarget, dt, 260, 20)) moving = true;
+          if (stepSpring(a, swellTarget, dt, 170, 15)) moving = true;
+          if (stepSpring(b, pressTarget, dt, 280, 17)) moving = true;
           sp.swell = a.x; sp.vel = a.v; sp.press = b.x; sp.pressVel = b.v;
 
           var radius = parseFloat(getComputedStyle(s.el).borderTopLeftRadius) || 16;
-          var strength = s.el.id === "stage" || s.el.id === "panel" ? 0.55 : 1.0;
-          rects.set([r.left * dpr, r.top * dpr, r.width * dpr, r.height * dpr], i * 4);
-          params.set([radius * dpr, sp.swell, sp.press, strength], i * 4);
+          var strength = s.el.id === "stage" || s.el.id === "panel" ? 0.6 : 1.0;
+          rects.set([r.left * dpr, r.top * dpr, r.width * dpr, r.height * dpr], idx * 4);
+          params.set([radius * dpr, sp.swell, sp.press, strength], idx * 4);
+          kinds[idx] = 0;
+          idx++;
         });
+
+        /* ── selected tab lens (panel tabs + bottom bar) ── */
+        var activeTab = document.querySelector(
+          '#panel-tabs button[data-active="true"], #bottombar button[data-active="true"]');
+        if (activeTab && activeTab.offsetParent !== null) {
+          var tr = activeTab.getBoundingClientRect();
+          if (tabLens.x === null || tabLens.el === null) {
+            tabLens.x = tr.left; tabLens.y = tr.top; tabLens.w = tr.width; tabLens.h = tr.height;
+          }
+          tabLens.el = activeTab;
+          var axes = [["x", tr.left], ["y", tr.top], ["w", tr.width], ["h", tr.height]];
+          axes.forEach(function (pair) {
+            var s = { x: tabLens[pair[0]], v: tabLens["v" + pair[0]] };
+            if (stepSpring(s, pair[1], dt, reduced ? 10000 : 210, reduced ? 200 : 24)) moving = true;
+            tabLens[pair[0]] = s.x; tabLens["v" + pair[0]] = s.v;
+          });
+          if (idx < MAX_SURFACES) {
+            rects.set([tabLens.x * dpr, tabLens.y * dpr, tabLens.w * dpr, tabLens.h * dpr], idx * 4);
+            params.set([Math.min(tabLens.h / 2, 999) * dpr, 0.55, 0, 1.0], idx * 4);
+            kinds[idx] = 2;
+            idx++;
+          }
+        }
+
+        /* ── slider lens ── */
+        var openTarget = lens.input && !reduced ? 1 : 0;
+        var os = { x: lens.open, v: lens.openVel };
+        if (stepSpring(os, openTarget, dt, 240, 19)) moving = true; // pressSpeed/pressBounce spirit
+        lens.open = os.x; lens.openVel = os.v;
+        if (lens.input) {
+          var c = thumbCenter(lens.input);
+          lens.vx = dt > 0 ? (c.x - lens.lastCx) / dt : 0;
+          lens.lastCx = c.x;
+          lens.cx = c.x; lens.cy = c.y;
+          moving = true; // follow the drag every frame
+        }
+        var stretchTarget = lens.input ? Math.min(0.55, Math.abs(lens.vx) / 1400) : 0;
+        var ss = { x: lens.stretch, v: lens.stretchVel };
+        if (stepSpring(ss, stretchTarget, dt, 190, 20)) moving = true;
+        lens.stretch = ss.x; lens.stretchVel = ss.v;
+        if (lens.open > 0.02 && idx < MAX_SURFACES) {
+          var lw = (34 + lens.open * 66) * (1 + lens.stretch);
+          var lh = 26 + lens.open * 24;
+          rects.set([(lens.cx - lw / 2) * dpr, (lens.cy - lh / 2) * dpr, lw * dpr, lh * dpr], idx * 4);
+          params.set([(lh / 2) * dpr, lens.open, lens.open, 1.0], idx * 4);
+          kinds[idx] = 1;
+          idx++;
+        }
 
         gl.uniform2f(U.uRes, w, h);
         gl.uniform2f(U.uPointer, pointer.x * dpr, pointer.y * dpr);
         gl.uniform1i(U.uBackdrop, 0);
         gl.uniform1f(U.uHasBackdrop, hasBackdrop);
         gl.uniform1f(U.uDark, window.matchMedia("(prefers-color-scheme: dark)").matches ? 1 : 0);
-        gl.uniform1i(U.uCount, surfaces.length);
+        gl.uniform1i(U.uCount, idx);
         gl.uniform4fv(U.uRects, rects);
         gl.uniform4fv(U.uParams, params);
+        gl.uniform1fv(U.uKinds, kinds);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -279,21 +383,37 @@
       function onPointerMove(e) { pointer.x = e.clientX; pointer.y = e.clientY; wake(); }
       function onPointerDown(e) {
         pressedEl = e.target.closest ? e.target.closest(SURFACE_SELECTOR) : null;
+        var range = e.target.closest ? e.target.closest("input.glass-range, #zoom-range") : null;
+        if (range) {
+          lens.input = range;
+          var c = thumbCenter(range);
+          lens.cx = c.x; lens.cy = c.y; lens.lastCx = c.x; lens.vx = 0;
+          range.classList.add("lg-held");
+        }
         wake();
       }
-      function onPointerUp() { pressedEl = null; wake(); }
+      function onPointerUp() {
+        pressedEl = null;
+        if (lens.input) lens.input.classList.remove("lg-held");
+        lens.input = null;
+        wake();
+      }
       function onPointerLeave() { pointer.x = -9999; pointer.y = -9999; wake(); }
+      function onInput(e) {
+        if (e.target.matches && e.target.matches("input.glass-range, #zoom-range")) wake();
+      }
 
       window.addEventListener("pointermove", onPointerMove, { passive: true });
       window.addEventListener("pointerdown", onPointerDown, { passive: true });
       window.addEventListener("pointerup", onPointerUp, { passive: true });
       window.addEventListener("pointercancel", onPointerUp, { passive: true });
+      window.addEventListener("input", onInput, { passive: true, capture: true });
       document.documentElement.addEventListener("pointerleave", onPointerLeave);
       window.addEventListener("scroll", wake, { passive: true, capture: true });
       window.addEventListener("resize", wake);
       var mo = new MutationObserver(function () { refreshBackdrop(); wake(); });
       mo.observe(document.body, { childList: true, subtree: true, attributes: true,
-        attributeFilter: ["style", "hidden", "class"] });
+        attributeFilter: ["style", "hidden", "class", "data-active"] });
       refreshBackdrop();
       wake();
 
@@ -304,6 +424,7 @@
         window.removeEventListener("pointerdown", onPointerDown);
         window.removeEventListener("pointerup", onPointerUp);
         window.removeEventListener("pointercancel", onPointerUp);
+        window.removeEventListener("input", onInput, { capture: true });
         window.removeEventListener("scroll", wake, { capture: true });
         window.removeEventListener("resize", wake);
       };
