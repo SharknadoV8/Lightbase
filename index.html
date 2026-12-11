@@ -422,6 +422,44 @@
         background: var(--accent-soft);
       }
       #dropveil span { border-radius: 999px; padding: 12px 24px; font-size: 16px; font-weight: 600; }
+
+      /* ── Liquid Glass material (React + WebGL2 engine in assets/liquid-glass.js) ──
+         Layout and placement are unchanged; only the material quality rises:
+         deeper saturation, specular top edge, springy press/swell on controls,
+         lens-like slider thumbs. The WebGL canvas adds refraction + rim light. */
+      .glass, .glass-bar, .glass-card, .glass-chip, .glass-overlay, .glass-input {
+        -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.9) brightness(1.04);
+        backdrop-filter: blur(var(--glass-blur)) saturate(1.9) brightness(1.04);
+      }
+      .glass-chip, .glass-overlay, .tb-btn, #panel-tabs button, #bottombar button {
+        transition: transform 0.45s cubic-bezier(0.22, 1.4, 0.36, 1), background-color 0.25s ease, box-shadow 0.3s ease;
+        will-change: transform;
+      }
+      .glass-chip:hover, .glass-overlay:hover, .tb-btn:hover { transform: scale(1.045); }
+      .glass-chip:active, .glass-overlay:active, .tb-btn:active {
+        transform: scale(0.94);
+        transition-duration: 0.12s;
+      }
+      .glass-chip[data-active="true"], #panel-tabs button[data-active="true"], #bottombar button[data-active="true"] {
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -8px 16px rgba(255,255,255,0.18), 0 6px 18px rgba(2,132,199,0.35);
+      }
+      .glass-range::-webkit-slider-thumb {
+        transition: transform 0.4s cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 0.3s ease;
+        background: radial-gradient(circle at 32% 26%, #ffffff, rgba(235,246,250,0.92) 45%, rgba(170,205,218,0.85));
+      }
+      .glass-range:hover::-webkit-slider-thumb { transform: scale(1.18); }
+      .glass-range:active::-webkit-slider-thumb {
+        transform: scale(1.45, 1.25);
+        box-shadow: 0 4px 16px rgba(8,30,40,0.4), inset 0 1px 2px #fff, inset 0 -6px 10px rgba(120,180,205,0.45);
+      }
+      .glass-range::-moz-range-thumb { transition: transform 0.4s cubic-bezier(0.22, 1.4, 0.36, 1); }
+      .glass-range:active::-moz-range-thumb { transform: scale(1.45, 1.25); }
+      @media (prefers-reduced-motion: reduce) {
+        .glass-chip, .glass-overlay, .tb-btn, #panel-tabs button, #bottombar button,
+        .glass-range::-webkit-slider-thumb, .glass-range::-moz-range-thumb { transition: none; }
+        .glass-chip:hover, .glass-overlay:hover, .tb-btn:hover,
+        .glass-chip:active, .glass-overlay:active, .tb-btn:active { transform: none; }
+      }
       [hidden] { display: none !important; }
     </style>
   </head>
@@ -3825,76 +3863,11 @@
   function beginDrag() { state.dragging = true; }
   function endCommit() { state.dragging = false; requestRender(); commit(); }
 
-  // ── samples (procedurally drawn, so this file stays self-contained) ──
-  function makeSample(kind) {
-    var c = document.createElement("canvas"); c.width = 1200; c.height = 800;
-    var x = c.getContext("2d");
-    if (kind === "day") {
-      var g = x.createLinearGradient(0, 0, 0, 800);
-      g.addColorStop(0, "#7ec3ee"); g.addColorStop(0.55, "#cfeaf7"); g.addColorStop(0.56, "#8fbf6a"); g.addColorStop(1, "#5d9440");
-      x.fillStyle = g; x.fillRect(0, 0, 1200, 800);
-      x.fillStyle = "#fff6c9"; x.beginPath(); x.arc(980, 130, 62, 0, 7); x.fill();
-      x.fillStyle = "rgba(255,255,255,0.9)";
-      [[240, 120], [420, 90], [700, 160]].forEach(function (p) {
-        x.beginPath(); x.ellipse(p[0], p[1], 90, 26, 0, 0, 7); x.ellipse(p[0] + 55, p[1] + 8, 64, 20, 0, 0, 7); x.fill();
-      });
-      x.fillStyle = "#6b8f71"; x.beginPath(); x.moveTo(0, 470); x.lineTo(300, 250); x.lineTo(560, 470); x.closePath(); x.fill();
-      x.fillStyle = "#55755c"; x.beginPath(); x.moveTo(380, 470); x.lineTo(700, 210); x.lineTo(1020, 470); x.closePath(); x.fill();
-      x.fillStyle = "#f3e9d2"; x.fillRect(120, 520, 170, 120);
-      x.fillStyle = "#b5502f"; x.beginPath(); x.moveTo(100, 520); x.lineTo(205, 455); x.lineTo(310, 520); x.closePath(); x.fill();
-      x.fillStyle = "#5b4632"; x.fillRect(185, 575, 40, 65);
-      x.fillStyle = "#ffe9a8"; x.fillRect(140, 545, 32, 32); x.fillRect(238, 545, 32, 32);
-      x.fillStyle = "#3f7a34";
-      for (var i = 0; i < 260; i++) { x.fillRect((i * 173) % 1200, 660 + ((i * 37) % 130), 4, 14); }
-    } else if (kind === "night") {
-      var g2 = x.createLinearGradient(0, 0, 0, 800);
-      g2.addColorStop(0, "#060a24"); g2.addColorStop(0.7, "#12234d"); g2.addColorStop(1, "#1b2f57");
-      x.fillStyle = g2; x.fillRect(0, 0, 1200, 800);
-      x.fillStyle = "#f5f3ce"; x.beginPath(); x.arc(150, 110, 44, 0, 7); x.fill();
-      x.fillStyle = "#060a24"; x.beginPath(); x.arc(172, 96, 40, 0, 7); x.fill();
-      x.fillStyle = "#ffffff";
-      for (var s2 = 0; s2 < 130; s2++) { x.globalAlpha = 0.35 + ((s2 * 29) % 60) / 100; x.fillRect((s2 * 97) % 1200, (s2 * 53) % 300, 2.4, 2.4); }
-      x.globalAlpha = 1;
-      var bx = 40;
-      while (bx < 1160) {
-        var bw = 90 + ((bx * 7) % 70), bh = 260 + ((bx * 13) % 240);
-        x.fillStyle = "#0a1128"; x.fillRect(bx, 640 - bh, bw, bh);
-        for (var wy = 640 - bh + 18; wy < 610; wy += 30) {
-          for (var wx = bx + 12; wx < bx + bw - 14; wx += 26) {
-            if (((wx * 31 + wy * 17) % 5) < 2) { x.fillStyle = ((wx + wy) % 3 === 0) ? "#ffd166" : "#aee7ff"; x.fillRect(wx, wy, 13, 17); }
-          }
-        }
-        bx += bw + 18;
-      }
-      x.fillStyle = "#0d1830"; x.fillRect(0, 640, 1200, 160);
-      x.fillStyle = "#ff5d8f"; x.fillRect(880, 560, 10, 80);
-      x.fillStyle = "#39d0ff"; x.fillRect(300, 585, 8, 55);
-      var rg = x.createRadialGradient(885, 560, 4, 885, 560, 90); rg.addColorStop(0, "rgba(255,93,143,0.5)"); rg.addColorStop(1, "rgba(255,93,143,0)");
-      x.fillStyle = rg; x.fillRect(760, 440, 250, 250);
-    } else {
-      var g3 = x.createLinearGradient(0, 0, 0, 800);
-      g3.addColorStop(0, "#3b4a8f"); g3.addColorStop(0.38, "#c65d7b"); g3.addColorStop(0.55, "#ff9e5e"); g3.addColorStop(0.56, "#2e6f8e"); g3.addColorStop(1, "#123c54");
-      x.fillStyle = g3; x.fillRect(0, 0, 1200, 800);
-      var sg = x.createRadialGradient(600, 448, 10, 600, 448, 190); sg.addColorStop(0, "rgba(255,214,140,0.95)"); sg.addColorStop(0.35, "rgba(255,158,94,0.55)"); sg.addColorStop(1, "rgba(255,158,94,0)");
-      x.fillStyle = sg; x.fillRect(380, 230, 440, 440);
-      x.fillStyle = "#ffdf9e"; x.beginPath(); x.arc(600, 448, 58, 0, 7); x.fill();
-      x.fillStyle = "rgba(255,220,150,0.75)"; x.fillRect(576, 470, 48, 240);
-      x.strokeStyle = "rgba(255,255,255,0.35)"; x.lineWidth = 2;
-      for (var w2 = 0; w2 < 26; w2++) {
-        var wyy = 500 + w2 * 12, off = (w2 * 47) % 160;
-        x.beginPath(); x.moveTo(off, wyy); x.lineTo(off + 90 + ((w2 * 13) % 60), wyy); x.stroke();
-      }
-      x.fillStyle = "#10131f";
-      x.beginPath(); x.moveTo(120, 470); x.lineTo(210, 380); x.lineTo(215, 470); x.closePath(); x.fill();
-      x.fillRect(196, 430, 130, 10);
-      x.beginPath(); x.moveTo(326, 430); x.lineTo(326, 388); x.lineTo(368, 430); x.closePath(); x.fill();
-    }
-    return c.toDataURL("image/jpeg", 0.88);
-  }
+  // ── samples (same photos as the library version) ──
   var SAMPLES = [
-    { name: "サンプル：昼の風景", url: makeSample("day") },
-    { name: "サンプル：夜の街", url: makeSample("night") },
-    { name: "サンプル：夕景", url: makeSample("sunset") },
+    { name: "サンプル：猫", url: "assets/sample-cat.jpg" },
+    { name: "サンプル：夜の街", url: "assets/sample-street.jpg" },
+    { name: "サンプル：ポートレート", url: "assets/sample-portrait.jpg" },
   ];
 
   // ── image loading ──
@@ -5921,5 +5894,10 @@
   init();
 })();
 </script>
+
+    <div id="liquid-glass-root" aria-hidden="true"></div>
+    <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+    <script src="assets/liquid-glass.js"></script>
   </body>
 </html>
